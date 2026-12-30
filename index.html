@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0F172A" />
+  <title>GPX 車輛遙測與馬力分析實驗室 | Telemetry & Dyno Lab</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1"></script>
+  <style>
+    :root {
+      --bg-canvas: #F3F5F8;
+      --bg-panel: #FFFFFF;
+      --border-hairline: #DCE2EA;
+      --ink-primary: #0F172A;
+      --ink-secondary: #475569;
+      --accent-red: #D92B2B;
+      --accent-blue: #0284C7;
+      --accent-emerald: #059669;
+    }
+    body {
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", Roboto, sans-serif;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .input-field {
+      width: 100%;
+      padding: 6px 9px;
+      font-size: 13px;
+      border: 1px solid #CBD5E1;
+      border-radius: 6px;
+      background: #F8FAFC;
+      color: #0F172A;
+      transition: border-color 0.15s, background-color 0.15s;
+    }
+    .input-field:focus {
+      outline: none;
+      border-color: #0284C7;
+      background: #FFFFFF;
+    }
+    .field-label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #475569;
+      margin-bottom: 3px;
+    }
+    canvas.interactive-canvas {
+      cursor: crosshair;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <!-- Top Bar -->
+  <header class="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
+    <div class="max-w-[1480px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-red-600 flex items-center justify-center font-bold text-sm tracking-tight shadow-sm">
+          DYNO
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight leading-tight">
+            GPX / TXT 車輛遙測與馬力推估分析系統
+          </h1>
+          <p class="text-xs text-slate-400">
+            含滾動阻力、轉動慣量、空氣阻力、海拔氣壓修正與 G-G 摩擦圓極限分析
+          </p>
+        </div>
+      </div>
+
+      <!-- Track Switcher & Upload -->
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center bg-slate-800 p-1 rounded-lg gap-1" id="track-buttons">
+          <button data-track="accel" class="track-btn px-3 py-1.5 rounded-md text-xs font-medium transition">
+            範例1：加速測試
+          </button>
+          <button data-track="corner" class="track-btn px-3 py-1.5 rounded-md text-xs font-medium transition">
+            範例2：彎道測試
+          </button>
+          <button data-track="topspeed" class="track-btn px-3 py-1.5 rounded-md text-xs font-medium transition">
+            範例3：極速測試
+          </button>
+          <button data-track="combined" class="track-btn px-3 py-1.5 rounded-md text-xs font-medium transition">
+            綜合評估：全油門融合
+          </button>
+        </div>
+
+        <button id="btn-toggle-recorder" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold transition shadow-sm">
+          <span class="w-2 h-2 rounded-full bg-white animate-pulse"></span>
+          現場錄製 (GPS+IMU)
+        </button>
+
+        <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+          上傳 GPX / CSV
+          <input type="file" id="file-upload" accept=".gpx,.txt,.xml,.csv" class="hidden" />
+        </label>
+
+        <button id="toggle-config-btn" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold transition">
+          隱藏車輛參數
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1480px] mx-auto px-4 py-4 space-y-4">
+    <!-- Live Mobile GPS + IMU Recorder HUD -->
+    <section id="recorder-panel" class="hidden bg-slate-900 text-white rounded-xl p-4 shadow-lg border border-slate-700 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+        <div>
+          <h2 class="text-sm font-bold text-white flex items-center gap-2">
+            手機現場車載錄製器（GPS ＋ 25Hz IMU 融合）
+            <span id="rec-status-pill" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-700 text-slate-200">待命中</span>
+          </h2>
+          <p id="rec-hint-text" class="text-xs text-slate-400 mt-0.5">
+            請將手機穩固鎖定於車架上，在平路靜止時先點「授權並歸零校正」，再點「開始錄製」。需透過 HTTPS 開啟。
+          </p>
+        </div>
+        <button id="rec-btn-close" type="button" class="text-xs px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300">收合面板</button>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
+        <div class="bg-slate-800/90 rounded-lg p-3 border border-slate-700/80">
+          <div class="text-[11px] text-slate-400">即時車速 (GPS)</div>
+          <div class="mt-1 flex items-baseline gap-1">
+            <span id="rec-val-speed" class="text-2xl sm:text-3xl font-bold text-sky-400">0.0</span>
+            <span class="text-xs text-slate-400">km/h</span>
+          </div>
+        </div>
+        <div class="bg-slate-800/90 rounded-lg p-3 border border-slate-700/80">
+          <div class="text-[11px] text-slate-400">縱向加速度 (IMU)</div>
+          <div class="mt-1 flex items-baseline gap-1">
+            <span id="rec-val-ax" class="text-2xl sm:text-3xl font-bold text-emerald-400">+0.00</span>
+            <span class="text-xs text-slate-400">G</span>
+          </div>
+        </div>
+        <div class="bg-slate-800/90 rounded-lg p-3 border border-slate-700/80">
+          <div class="text-[11px] text-slate-400">橫向 G 值 (IMU)</div>
+          <div class="mt-1 flex items-baseline gap-1">
+            <span id="rec-val-ay" class="text-2xl sm:text-3xl font-bold text-amber-400">0.00</span>
+            <span class="text-xs text-slate-400">G</span>
+          </div>
+        </div>
+        <div class="bg-slate-800/90 rounded-lg p-3 border border-slate-700/80">
+          <div class="text-[11px] text-slate-400">錄製時間 / 點數 / 精度</div>
+          <div id="rec-val-meta" class="mt-1.5 text-sm font-bold text-white">0.0s ｜ 0 點</div>
+          <div id="rec-val-gps" class="text-[11px] text-slate-400 mt-0.5">GPS 尚未鎖定</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        <button id="rec-btn-calibrate" type="button" class="px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs sm:text-sm font-semibold transition">
+          1. 授權並靜止歸零 (2.5秒)
+        </button>
+        <button id="rec-btn-start" type="button" class="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs sm:text-sm font-semibold transition">
+          2. 開始錄製
+        </button>
+        <button id="rec-btn-stop" type="button" class="hidden px-4 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-xs sm:text-sm font-semibold transition">
+          停止並直接算出馬力
+        </button>
+        <div class="flex-1"></div>
+        <button id="rec-btn-export-gpx" type="button" disabled class="px-3.5 py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-xs font-semibold transition">
+          匯出 GPX (含IMU)
+        </button>
+        <button id="rec-btn-export-csv" type="button" disabled class="px-3.5 py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-xs font-semibold transition">
+          匯出 CSV (25Hz)
+        </button>
+      </div>
+    </section>
+
+    <!-- Vehicle & Physics Configurator -->
+    <section id="config-panel" class="panel p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200">
+        <div>
+          <h2 class="text-sm font-bold text-slate-900">車輛與進階物理參數設定（可即時切換並重算）</h2>
+          <p class="text-xs text-slate-500">預設為 Focus MK2 TDCi 6MT + Michelin PS5 215/55/R17；支援 1990 後台灣常見 Focus / Civic / Lancer / Swift 歷代車型與完全自訂</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="track-meta-badge" class="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-medium tabular-nums"></span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <!-- Col 1: 車型 & 引擎 -->
+        <div class="space-y-2.5">
+          <div>
+            <label class="field-label">1. 車型預設 (1990+ 台灣常見歷代)</label>
+            <select id="cfg-model" class="input-field font-medium"></select>
+          </div>
+          <div>
+            <label class="field-label">2. 引擎型號</label>
+            <input type="text" id="cfg-engine" class="input-field" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="field-label">原廠馬力 (hp)</label>
+              <input type="number" id="cfg-oem-hp" class="input-field tabular-nums" step="1" />
+            </div>
+            <div>
+              <label class="field-label">馬力峰值轉速</label>
+              <input type="number" id="cfg-oem-hp-rpm" class="input-field tabular-nums" step="100" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="field-label">原廠扭力 (Nm)</label>
+              <input type="number" id="cfg-oem-tq" class="input-field tabular-nums" step="1" />
+            </div>
+            <div>
+              <label class="field-label">扭力峰值RPM</label>
+              <input type="number" id="cfg-oem-tq-rpm" class="input-field tabular-nums" step="100" />
+            </div>
+            <div>
+              <label class="field-label">紅線轉速</label>
+              <input type="number" id="cfg-redline" class="input-field tabular-nums" step="100" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Col 2: 變速箱、懸吊、傳動 -->
+        <div class="space-y-2.5">
+          <div>
+            <label class="field-label">3. 變速箱總類</label>
+            <select id="cfg-transmission" class="input-field"></select>
+          </div>
+          <div>
+            <label class="field-label">4. 懸吊形式</label>
+            <select id="cfg-suspension" class="input-field"></select>
+          </div>
+          <div>
+            <label class="field-label">5. 傳動形式</label>
+            <select id="cfg-drivetrain" class="input-field"></select>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="field-label">終傳比 (低檔)</label>
+              <input type="number" id="cfg-final-drive" class="input-field tabular-nums" step="0.05" />
+            </div>
+            <div>
+              <label class="field-label">高檔終傳 (選填)</label>
+              <input type="number" id="cfg-final-drive-high" class="input-field tabular-nums" step="0.05" placeholder="同左" />
+            </div>
+            <div>
+              <label class="field-label">最高檔齒比</label>
+              <input type="number" id="cfg-top-gear" class="input-field tabular-nums" step="0.02" />
+            </div>
+          </div>
+          <div>
+            <label class="field-label">各檔齒比 (斜線或逗號分隔，CVT填範圍)</label>
+            <input type="text" id="cfg-gear-ratios" class="input-field tabular-nums text-xs" placeholder="3.58 / 1.95 / 1.24 / 0.87 / 0.88 / 0.72" />
+          </div>
+        </div>
+
+        <!-- Col 3: 軸距、輪距、車重 -->
+        <div class="space-y-2.5">
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="field-label">6. 軸距 (mm)</label>
+              <input type="number" id="cfg-wheelbase" class="input-field tabular-nums" step="5" />
+            </div>
+            <div>
+              <label class="field-label">前輪距 (mm)</label>
+              <input type="number" id="cfg-track-f" class="input-field tabular-nums" step="5" />
+            </div>
+            <div>
+              <label class="field-label">後輪距 (mm)</label>
+              <input type="number" id="cfg-track-r" class="input-field tabular-nums" step="5" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="field-label">7. 空車重 (kg)</label>
+              <input type="number" id="cfg-curb-weight" class="input-field tabular-nums" step="10" />
+            </div>
+            <div>
+              <label class="field-label">駕駛/負重 (kg)</label>
+              <input type="number" id="cfg-driver-weight" class="input-field tabular-nums" step="5" />
+            </div>
+            <div>
+              <label class="field-label">重心高 (m)</label>
+              <input type="number" id="cfg-cg-height" class="input-field tabular-nums" step="0.01" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="field-label">風阻係數 Cd</label>
+              <input type="number" id="cfg-cd" class="input-field tabular-nums" step="0.01" />
+            </div>
+            <div>
+              <label class="field-label">迎風面積 (m²)</label>
+              <input type="number" id="cfg-area" class="input-field tabular-nums" step="0.02" />
+            </div>
+            <div>
+              <label class="field-label">傳動損耗 (%)</label>
+              <input type="number" id="cfg-loss" class="input-field tabular-nums" step="0.5" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="field-label">氣溫 (°C)</label>
+              <input type="number" id="cfg-temp" class="input-field tabular-nums" step="1" />
+            </div>
+            <div>
+              <label class="field-label">氣壓 (hPa)</label>
+              <input type="number" id="cfg-pressure" class="input-field tabular-nums" step="1" />
+            </div>
+            <div>
+              <label class="field-label">頂風風速 (km/h)</label>
+              <input type="number" id="cfg-wind" class="input-field tabular-nums" step="1" />
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="field-label">冷氣空調狀態</label>
+              <select id="cfg-ac-mode" class="input-field">
+                <option value="0">關閉 (0 hp)</option>
+                <option value="4.5">開啟冷氣 (+4.5 hp)</option>
+                <option value="custom">自訂負載</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">冷氣消耗 (hp)</label>
+              <input type="number" id="cfg-ac-load" class="input-field tabular-nums" value="0" step="0.5" min="0" max="20" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Col 4: 輪胎與輪框參數 -->
+        <div class="space-y-2.5">
+          <div>
+            <label class="field-label">8. 輪胎型號</label>
+            <select id="cfg-tire" class="input-field"></select>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="field-label">胎寬 (mm)</label>
+              <input type="number" id="cfg-tire-w" class="input-field tabular-nums" step="5" />
+            </div>
+            <div>
+              <label class="field-label">扁平比 (%)</label>
+              <input type="number" id="cfg-tire-ar" class="input-field tabular-nums" step="5" />
+            </div>
+            <div>
+              <label class="field-label">輪框 (吋)</label>
+              <input type="number" id="cfg-wheel-in" class="input-field tabular-nums" step="1" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="field-label">輪框寬 (J)</label>
+              <input type="number" id="cfg-wheel-j" class="input-field tabular-nums" step="0.5" />
+            </div>
+            <div>
+              <label class="field-label">ET 值 (mm)</label>
+              <input type="number" id="cfg-wheel-et" class="input-field tabular-nums" step="1" />
+            </div>
+            <div>
+              <label class="field-label">單輪總重 (kg)</label>
+              <input type="number" id="cfg-wheel-wt" class="input-field tabular-nums" step="0.5" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="field-label">乾抓係數 μ</label>
+              <input type="number" id="cfg-dry-mu" class="input-field tabular-nums" step="0.01" />
+            </div>
+            <div>
+              <label class="field-label">濕抓係數 μ</label>
+              <input type="number" id="cfg-wet-mu" class="input-field tabular-nums" step="0.01" />
+            </div>
+            <div>
+              <label class="field-label">滾阻係數 Crr</label>
+              <input type="number" id="cfg-crr" class="input-field tabular-nums" step="0.0005" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Combined Assessment Source & A/C Bar -->
+    <section id="combined-source-bar" class="hidden panel p-3.5 bg-emerald-50/40 border-emerald-200">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div>
+          <h3 class="text-xs font-bold text-slate-900">綜合評估來源軌跡與各趟冷氣負載設定（抗風阻慣性加權融合 ＋ 等效風速反推）</h3>
+          <p class="text-[11px] text-slate-600">以低風阻中低速加速段為基準，對高風阻極速段進行重疊轉速交叉校驗與風速補償，輸出全轉速域最準確動力</p>
+        </div>
+        <span id="combined-calibration-badge" class="text-[11px] px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-700 font-semibold tabular-nums"></span>
+      </div>
+      <div id="combined-source-list" class="flex flex-wrap items-center gap-2.5 text-xs"></div>
+    </section>
+
+    <!-- KPI Summary Strip -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="panel p-4">
+        <div class="text-xs font-semibold text-slate-500">實測推算引擎馬力 (含全阻力修正)</div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="kpi-corr-hp" class="text-2xl font-bold text-emerald-600 tabular-nums">--</span>
+          <span class="text-xs text-slate-500">hp</span>
+        </div>
+        <div id="kpi-hp-sub" class="mt-1 text-xs text-slate-600 tabular-nums">原廠: -- hp ｜ 實測輪上: -- whp</div>
+      </div>
+
+      <div class="panel p-4">
+        <div class="text-xs font-semibold text-slate-500">實測推算最大扭力</div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="kpi-corr-tq" class="text-2xl font-bold text-slate-900 tabular-nums">--</span>
+          <span class="text-xs text-slate-500">Nm</span>
+        </div>
+        <div id="kpi-tq-sub" class="mt-1 text-xs text-slate-600 tabular-nums">原廠: -- Nm ｜ 實測輪上: -- Nm</div>
+      </div>
+
+      <div class="panel p-4">
+        <div class="text-xs font-semibold text-slate-500">理論極速推估 (空氣動力平衡)</div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="kpi-est-top" class="text-2xl font-bold text-sky-600 tabular-nums">--</span>
+          <span class="text-xs text-slate-500">km/h</span>
+        </div>
+        <div id="kpi-top-sub" class="mt-1 text-xs text-slate-600 tabular-nums">本段實測最高速: -- km/h</div>
+      </div>
+
+      <div class="panel p-4">
+        <div class="text-xs font-semibold text-slate-500">實測峰值 G 值 (綜合 / 橫向)</div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="kpi-max-g" class="text-2xl font-bold text-red-600 tabular-nums">--</span>
+          <span class="text-xs text-slate-500">G</span>
+        </div>
+        <div id="kpi-g-sub" class="mt-1 text-xs text-slate-600 tabular-nums">乾抓極限: -- G ｜ 濕抓極限: -- G</div>
+      </div>
+    </section>
+
+    <!-- Section 1: Dyno & Top Speed Analysis -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <!-- Dyno Chart -->
+      <div class="panel p-4 lg:col-span-7 flex flex-col">
+        <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">馬力與扭力曲線圖 (實測輪上 vs 實測推算引擎)</h3>
+            <p class="text-xs text-slate-500">純物理實測反推，完全不採用原廠馬力／扭力參數；實測＝純加速輪上值；實測推算＝含全阻力、旋轉慣量與傳動損耗修正</p>
+            <div id="wot-status-badge" class="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200"></div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button id="btn-toggle-oem" class="px-2.5 py-1 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition">顯示原廠參考線</button>
+            <div class="flex rounded-lg bg-slate-100 p-0.5 text-xs">
+              <button id="dyno-mode-smooth" class="px-2.5 py-1 rounded-md font-semibold bg-white shadow-sm text-slate-900">平滑擬合曲線</button>
+              <button id="dyno-mode-overlay" class="px-2.5 py-1 rounded-md font-semibold text-slate-600">疊加原始樣本點</button>
+            </div>
+          </div>
+        </div>
+        <div class="relative h-[340px] w-full">
+          <canvas id="dyno-chart"></canvas>
+        </div>
+      </div>
+
+      <!-- Top Speed & Advanced Physics Breakdown -->
+      <div class="panel p-4 lg:col-span-5 flex flex-col justify-between space-y-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">極速推估與進階阻力功率拆解</h3>
+          <p class="text-xs text-slate-500">輪上可用馬力曲線與總行駛阻力曲線之交點即為理論極速</p>
+        </div>
+        <div class="relative h-[210px] w-full">
+          <canvas id="topspeed-chart"></canvas>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-xs">
+          <div class="bg-slate-50 rounded-md p-2">
+            <div class="text-slate-500">等效慣性總重</div>
+            <div id="phys-eff-mass" class="font-bold text-slate-900 tabular-nums mt-0.5">-- kg</div>
+          </div>
+          <div class="bg-slate-50 rounded-md p-2">
+            <div class="text-slate-500">四輪轉動慣量等效</div>
+            <div id="phys-wheel-inertia" class="font-bold text-slate-900 tabular-nums mt-0.5">-- kg</div>
+          </div>
+          <div class="bg-slate-50 rounded-md p-2">
+            <div class="text-slate-500">平均空氣密度 ρ</div>
+            <div id="phys-rho" class="font-bold text-slate-900 tabular-nums mt-0.5">-- kg/m³</div>
+          </div>
+          <div class="bg-slate-50 rounded-md p-2">
+            <div class="text-slate-500">極速空氣阻力消耗</div>
+            <div id="phys-aero-hp" class="font-bold text-sky-700 tabular-nums mt-0.5">-- hp</div>
+          </div>
+          <div class="bg-slate-50 rounded-md p-2">
+            <div class="text-slate-500">極速滾動阻力消耗</div>
+            <div id="phys-roll-hp" class="font-bold text-amber-700 tabular-nums mt-0.5">-- hp</div>
+          </div>
+          <div class="bg-slate-50 rounded-md p-2">
+            <div class="text-slate-500">輪胎外徑 / 海拔落差</div>
+            <div id="phys-tire-ele" class="font-bold text-slate-900 tabular-nums mt-0.5">--</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 1.2: All Detected WOT Segments Evaluation Table -->
+    <section id="wot-eval-section" class="panel p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">所有全油門加速段落獨立評估明細</h3>
+          <p class="text-xs text-slate-500">逐段列出各全油門片段的車速區間、檔位、採計點數、獨立推算動力、風阻＋滾阻佔比與綜合融合慣性權重</p>
+        </div>
+        <span id="wot-eval-count-badge" class="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-medium tabular-nums"></span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 text-slate-500 bg-slate-50/70">
+              <th class="py-2 px-2.5 font-semibold">來源 / 段落</th>
+              <th class="py-2 px-2.5 font-semibold">車速區間</th>
+              <th class="py-2 px-2.5 font-semibold">時間 / 均G</th>
+              <th class="py-2 px-2.5 font-semibold">檔位</th>
+              <th class="py-2 px-2.5 font-semibold">涵蓋轉速</th>
+              <th class="py-2 px-2.5 font-semibold">採計點數</th>
+              <th class="py-2 px-2.5 font-semibold">推算引擎 / 輪上</th>
+              <th class="py-2 px-2.5 font-semibold">推算扭力</th>
+              <th class="py-2 px-2.5 font-semibold">風阻+滾阻佔比</th>
+              <th class="py-2 px-2.5 font-semibold">慣性權重</th>
+            </tr>
+          </thead>
+          <tbody id="wot-eval-tbody" class="divide-y divide-slate-100 tabular-nums"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 1.5: WOT Acceleration Speed-Time Chart with Gear Estimation & Export -->
+    <section class="panel p-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">全油門加速段：速度－時間圖 (含推算檔位與換檔點標註)</h3>
+          <p class="text-xs text-slate-500">依真實各檔齒比與加速度頓挫推估各秒檔位與轉速，並可匯出該段速度－時間圖 (PNG) 或逐秒遙測明細 (CSV)</p>
+          <div id="wot-speed-summary" class="mt-1.5 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200"></div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+            <label for="wot-start-gear" class="text-[11px] font-semibold text-slate-600 whitespace-nowrap">起始檔位</label>
+            <select id="wot-start-gear" class="text-xs font-semibold text-slate-800 bg-transparent focus:outline-none">
+              <option value="0">自動推算</option>
+              <option value="1">1檔起步</option>
+              <option value="2">2檔起步</option>
+              <option value="3">3檔起步</option>
+              <option value="4">4檔起步</option>
+              <option value="5">5檔起步</option>
+              <option value="6">6檔起步</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+            <label for="wot-shift-rule" class="text-[11px] font-semibold text-slate-600 whitespace-nowrap">手動換檔點</label>
+            <input type="text" id="wot-shift-rule" placeholder="例: 3@85, 4@124 或 全程2檔" class="w-44 text-xs text-slate-800 bg-transparent focus:outline-none placeholder:text-slate-400" />
+          </div>
+          <select id="wot-run-select" class="input-field !w-auto !py-1.5 text-xs hidden"></select>
+          <button id="btn-export-wot-png" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 text-white hover:bg-sky-700 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            匯出速度時間圖 (PNG)
+          </button>
+          <button id="btn-export-wot-csv" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white hover:bg-slate-900 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            匯出加速段明細 (CSV)
+          </button>
+        </div>
+      </div>
+      <div id="wot-speed-chart-wrap" class="relative h-[300px] w-full">
+        <canvas id="wot-speed-chart"></canvas>
+      </div>
+      <div id="wot-speed-empty" class="hidden py-10 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
+        目前軌跡未偵測到「低速→高速完整全油門加速段」，請切換至「範例1：加速測試」或上傳包含全油門加速的 GPX / TXT 檔。
+      </div>
+    </section>
+
+    <!-- Section 2: Track & Telemetry Analysis -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <!-- 2D Route Map with Switchable Color Bars -->
+      <div class="panel p-4 lg:col-span-7 flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">2D 路線軌跡與雙參數色彩分析</h3>
+            <p class="text-xs text-slate-500">支援滑鼠懸停檢視單點數據、滾輪縮放、左鍵拖曳平移與雙擊重設全覽</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs">
+              <button id="map-mode-speed" class="px-2.5 py-1 rounded-md font-semibold bg-white shadow-sm text-slate-900">速度色彩條</button>
+              <button id="map-mode-g" class="px-2.5 py-1 rounded-md font-semibold text-slate-600">G 值色彩條</button>
+            </div>
+            <select id="map-g-type" class="input-field !w-auto !py-1 text-xs hidden">
+              <option value="combG">綜合 G 值 (高→低)</option>
+              <option value="latG">橫向 G 值 (|Lat G|)</option>
+              <option value="longG">加減速 G 值 (|Long G|)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="relative bg-slate-50 border border-slate-200 rounded-lg overflow-hidden h-[360px]">
+          <canvas id="route-canvas" class="interactive-canvas w-full h-full block"></canvas>
+          <!-- Zoom & Pan Controls -->
+          <div class="absolute top-2.5 left-2.5 flex items-center gap-1 bg-white/95 backdrop-blur px-1.5 py-1 rounded-md border border-slate-200 shadow-sm text-xs select-none z-10">
+            <button id="route-zoom-in" type="button" title="放大" class="w-6 h-6 flex items-center justify-center rounded hover:bg-slate-100 text-slate-700 font-bold text-sm leading-none">+</button>
+            <button id="route-zoom-out" type="button" title="縮小" class="w-6 h-6 flex items-center justify-center rounded hover:bg-slate-100 text-slate-700 font-bold text-sm leading-none">−</button>
+            <span id="route-zoom-label" class="px-1.5 text-[11px] font-semibold text-slate-600 tabular-nums min-w-[38px] text-center">1.0x</span>
+            <button id="route-zoom-reset" type="button" title="重設全覽" class="px-1.5 h-6 flex items-center justify-center rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px]">全覽</button>
+          </div>
+          <!-- Color Bar Legend -->
+          <div class="absolute bottom-3 left-3 bg-white/95 backdrop-blur px-3 py-2 rounded-md border border-slate-200 shadow-sm text-[11px]">
+            <div id="colorbar-title" class="font-semibold text-slate-700 mb-1">速度 (km/h)</div>
+            <div class="flex items-center gap-2">
+              <span id="colorbar-min" class="tabular-nums text-slate-600">0</span>
+              <div id="colorbar-gradient" class="w-32 h-2.5 rounded-sm"></div>
+              <span id="colorbar-max" class="tabular-nums text-slate-600">200</span>
+            </div>
+          </div>
+          <!-- Hover Tooltip -->
+          <div id="route-tooltip" style="background-color: rgba(15, 23, 42, 0.95);" class="hidden absolute top-3 right-3 bg-slate-900/95 text-white border border-slate-700/80 px-3 py-2 rounded-md text-xs shadow-lg pointer-events-none tabular-nums space-y-0.5 min-w-[190px] z-10">
+          </div>
+        </div>
+      </div>
+
+      <!-- G-G Friction Circle Diagram -->
+      <div class="panel p-4 lg:col-span-5 flex flex-col">
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">車型及輪胎過彎 G 值極限 vs 實測分布 (G-G 圖)</h3>
+            <p class="text-xs text-slate-500">實測橫向/縱向 G 值散點與輪胎乾抓 / 濕抓極限圓對照</p>
+          </div>
+        </div>
+        <div class="relative bg-slate-50 border border-slate-200 rounded-lg overflow-hidden h-[360px] flex items-center justify-center">
+          <canvas id="gg-canvas" class="w-full h-full block"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Distance Telemetry Multi-Axis Chart -->
+    <section class="panel p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">路段距離遙測曲線圖 (橫軸：距離 km)</h3>
+          <p class="text-xs text-slate-500">同時呈現 加速度 G 值、橫向 G 值、綜合 G 值、速度 (km/h) 與海拔高度 (m)，點擊圖例可單獨開關</p>
+        </div>
+        <div id="dist-summary-text" class="text-xs text-slate-600 tabular-nums"></div>
+      </div>
+      <div class="relative h-[340px] w-full">
+        <canvas id="distance-chart"></canvas>
+      </div>
+    </section>
+  </main>
+
+  <script src="data/track_accel.js"></script>
+  <script src="data/track_corner.js"></script>
+  <script src="data/track_topspeed.js"></script>
+  <script src="js/vehicle_presets.js"></script>
+  <script src="js/physics_engine.js"></script>
+  <script src="js/recorder.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
